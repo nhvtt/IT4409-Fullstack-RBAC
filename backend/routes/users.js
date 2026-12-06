@@ -295,4 +295,109 @@ router.post("/", requirePermission("users:create"), async (req, res) => {
         .json(userView(user));
 });
 
+
+// PATCH /users/:userId
+router.patch(
+    "/:userId",
+    requirePermission("users:update"),
+    loadUser,
+    async (req, res) => {
+
+        const user = req.target;
+        const body = req.body || {};
+
+        const allowedFields = [
+            "fullName",
+            "phone",
+            "email",
+            "status"
+        ];
+
+        const details = notAllowedFields(body, allowedFields);
+
+        if (
+            body.status !== undefined &&
+            !["active", "locked"].includes(body.status)
+        ) {
+            details.push(
+                detail("status", "INVALID_VALUE",
+                    "status phải là active hoặc locked.")
+            );
+        }
+
+        if (details.length) {
+            return fail(
+                res, 400, "VALIDATION_ERROR",
+                "Dữ liệu đầu vào không hợp lệ.",
+                details
+            );
+        }
+
+        if (body.status === "locked") {
+            if (String(req.user._id) === String(user._id)) {
+                return fail(
+                    res, 403, "SELF_ACTION_FORBIDDEN",
+                    "Không thể tự khóa tài khoản của mình."
+                );
+            }
+
+            if (
+                user.status === "active" &&
+                await isLastSuperAdmin(user)
+            ) {
+                return fail(
+                    res, 409, "LAST_SUPER_ADMIN",
+                    "Không thể khóa super-admin cuối cùng."
+                );
+            }
+        }
+
+        if (typeof body.email === "string") {
+            const existingUser = await User.exists({
+                _id: { $ne: user._id },
+                email: body.email.trim().toLowerCase()
+            });
+
+            if (existingUser) {
+                return fail(
+                    res, 409, "EMAIL_ALREADY_EXISTS",
+                    "Email đã được sử dụng."
+                );
+            }
+        }
+
+        for (const k of allowedFields) {
+            if (k in body) {
+                user[k] = body[k];
+            }
+        }
+
+        await user.save();
+
+        return res.json(userView(user));
+    }
+);
+
+// DELETE /users/:userId
+router.delete(
+    "/:userId",
+    requirePermission("users:delete"),
+    loadUser,
+    async (req, res) => {
+
+        const user = req.target;
+
+        // TODO 1: Chan tu xoa tai khoan
+        String(req.user._id) === String(user._id)
+        // TODO 2: Bao ve super-admin cuoi cung
+        user.status === "active" &&
+            await isLastSuperAdmin(user)
+        // Xoa mem nguoi dung
+        user.status = "deleted";
+
+        await user.save();
+
+        return res.status(204).end();
+    }
+);
 module.exports = router;
