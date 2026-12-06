@@ -84,7 +84,29 @@ router.get("/", requirePermission("users:read"), async (req, res) => {
     }
 
     // TODO: Kiem tra roleId la ObjectId hop le
+    // Kiem tra roleId
+    if (q.roleId !== undefined &&
+        (typeof q.roleId !== "string" || !isObjectId(q.roleId))) {
+        details.push(
+            detail(
+                "roleId",
+                "INVALID_VALUE",
+                "roleId phải là ObjectId hợp lệ."
+            )
+        );
+    }
     // TODO: Kiem tra tu khoa q co it nhat 2 ky tu
+    // Kiem tra tu khoa tim kiem
+    if (q.q !== undefined &&
+        (typeof q.q !== "string" || q.q.trim().length < 2)) {
+        details.push(
+            detail(
+                "q",
+                "INVALID_VALUE",
+                "Từ khóa tìm kiếm phải có ít nhất 2 ký tự."
+            )
+        );
+    }
 
     if (details.length) {
         return fail(
@@ -143,5 +165,134 @@ router.get(
     loadUser,
     (req, res) => res.json(userView(req.target))
 );
+const PASSWORD_RE = /^(?=.*[A-Z])(?=.*\d)(?=.*[^A-Za-z0-9]).{8,}$/;
+
+// POST /users
+router.post("/", requirePermission("users:create"), async (req, res) => {
+
+    const body = req.body || {};
+
+    // 1. Kiem tra du lieu dau vao
+    const details = notAllowedFields(body, [
+        "email",
+        "fullName",
+        "phone",
+        "password",
+        "roleIds"
+    ]);
+
+    if (!body.password) {
+        details.push(
+            detail("password", "REQUIRED",
+                "Mật khẩu không được để trống.")
+        );
+    } else if (
+        typeof body.password !== "string" ||
+        !PASSWORD_RE.test(body.password)
+    ) {
+        details.push(
+            detail("password", "WEAK_PASSWORD",
+                "Mật khẩu tối thiểu 8 ký tự, có chữ hoa, chữ số và ký tự đặc biệt.")
+        );
+    }
+
+    // TODO 1: Kiem tra roleIds
+    // Kiem tra roleIds
+    if (body.roleIds !== undefined) {
+        if (
+            !Array.isArray(body.roleIds) ||
+            !body.roleIds.every(
+                id => typeof id === "string" && isObjectId(id)
+            )
+        ) {
+            details.push(
+                detail(
+                    "roleIds",
+                    "INVALID_VALUE",
+                    "roleIds phải là mảng ObjectId hợp lệ."
+                )
+            );
+        }
+    }
+
+    if (details.length) {
+        return fail(
+            res, 400, "VALIDATION_ERROR",
+            "Dữ liệu đầu vào không hợp lệ.",
+            details
+        );
+    }
+
+    // 2. Kiem tra vai tro
+    let roles = [];
+    const roleIds = [...new Set(body.roleIds || [])];
+
+    if (roleIds.length) {
+
+        if (!req.permissions.has("roles:assign")) {
+            return fail(
+                res, 403, "FORBIDDEN",
+                "Gán role khi tạo người dùng cần quyền roles:assign."
+            );
+        }
+
+        roles = await Role.find({
+            _id: { $in: roleIds }
+        });
+
+        if (roles.length !== roleIds.length) {
+            return fail(
+                res, 400, "ROLE_NOT_FOUND",
+                "Có role không tồn tại trong roleIds."
+            );
+        }
+
+        // TODO 2: Chong leo thang dac quyen
+        // Chong leo thang dac quyen
+        const codes = roles.flatMap(r => r.permissions);
+
+        const missing = missingPermissions(
+            codes,
+            req.permissions
+        );
+
+        if (missing.length > 0) {
+            return fail(
+                res,
+                403,
+                "PRIVILEGE_ESCALATION",
+                `Không thể gán vai trò vì bạn không có quyền: ${missing.join(", ")}.`
+            );
+        }
+
+    } else {
+        roles = await Role.find({ code: "member" });
+    }
+
+    // 3. Kiem tra email trung
+    if (body.email && await User.exists({
+        email: String(body.email).trim().toLowerCase()
+    })) {
+        return fail(
+            res, 409, "EMAIL_ALREADY_EXISTS",
+            "Email đã được sử dụng."
+        );
+    }
+
+    // 4. Tao nguoi dung
+    const user = await User.create({
+        email: body.email,
+        fullName: body.fullName,
+        phone: body.phone ?? null,
+        passwordHash: await bcrypt.hash(body.password, 10),
+        roles: roles.map((r) => r._id)
+    });
+
+    await user.populate("roles");
+
+    return res.status(201)
+        .location(`${req.baseUrl}/${user._id}`)
+        .json(userView(user));
+});
 
 module.exports = router;
