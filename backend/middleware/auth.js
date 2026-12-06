@@ -1,5 +1,6 @@
 const jwt = require("jsonwebtoken");
 const User = require("../models/User");
+require("../models/Role");
 const { fail } = require("../utils/http");
 
 // 1. Xac thuc nguoi dung
