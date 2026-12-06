@@ -38,7 +38,7 @@ app.get("/api/v1/health", (req, res) => {
 });
 
 // Routes - se kich hoat sau khi tao cac file
-// app.use("/api/v1", require("./routes/auth"));
+ app.use("/api/v1", require("./routes/auth"));
 // app.use("/api/v1/users", require("./routes/users"));
 // app.use("/api/v1/roles", require("./routes/roles"));
 // app.use("/api/v1/permissions", require("./routes/permissions"));
